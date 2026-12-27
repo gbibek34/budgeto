@@ -1,9 +1,12 @@
-import React from 'react'
+import MainLayout from "../../layouts/MainLayout";
+import Hero from "../../shared/components/Hero";
 
 const LandingPage = () => {
-    return (
-        <div>LandingPage</div>
-    )
-}
+  return (
+    <MainLayout>
+      <Hero />
+    </MainLayout>
+  );
+};
 
-export default LandingPage
+export default LandingPage;

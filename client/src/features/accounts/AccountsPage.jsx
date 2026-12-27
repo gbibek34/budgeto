@@ -1,80 +1,107 @@
-import { useState } from "react"
-import { useFetch } from "../../shared/hooks/useFetch"
+import DashLayout from "../../layouts/DashLayout";
+import Modal from "../../shared/components/Modal";
+import PageHeader from "../../shared/components/PageHeader";
+import ErrorAlert from "../../shared/components/ErrorAlert";
+import { useFetch } from "../../shared/hooks/useFetch";
+import { useModal } from "../../shared/hooks/useModal";
+import { useAsyncAction } from "../../shared/hooks/useAsyncAction";
+import { ACCOUNT_LIST } from "../../shared/constants/accounts";
+import { formatCurrency } from "../../shared/utils/format";
 
-import Modal from "../../shared/components/Modal"
-import DashLayout from "../../layouts/DashLayout"
+import { getAccounts, createAccount, updateAccount, deleteAccount } from "./accounts.api";
+import AccountGroupCard from "./AccountGroupCard";
+import AccountsForm from "./AccountsForm";
 
-import { getAccounts, createAccount } from "./Accounts.api"
-import { ACCOUNT_LIST } from "../../shared/constants/accounts"
-
-const emptyForm = {
-    account_name: "",
-    account_type: "checking",
-    balance: 0
-}
+const sumBalances = (list) => list.reduce((sum, acc) => sum + Number(acc.balance || 0), 0);
 
 const AccountsPage = () => {
-    const { data: accounts, loading, error } = useFetch(getAccounts)
-    const [isModalOpen, setIsModalOpen] = useState(false)
-    const [form, setForm] = useState(emptyForm)
-    const [saving, setSaving] = useState(false)
-    const [formError, setFormError] = useState(null)
+  const { data, loading, error, refresh } = useFetch(getAccounts);
+  const accounts = data ?? [];
 
-    function onChange(e) {
-        const { name, value } = e.target;
-        setForm((prev) => ({ ...prev, [name]: value }))
+  // modal.data: the account being edited, or null when adding.
+  const modal = useModal();
+  const rowDelete = useAsyncAction();
+
+  const groups = ACCOUNT_LIST.map((type) => {
+    const items = accounts.filter((acc) => acc.account_type === type.value);
+    return { type, items, total: sumBalances(items) };
+  });
+
+  const netWorth = sumBalances(accounts);
+
+  const handleSave = async (payload) => {
+    if (modal.data) {
+      await updateAccount(modal.data.account_id, payload);
+    } else {
+      await createAccount(payload);
     }
+    modal.close();
+    refresh();
+  };
 
-    async function handleSubmit(e) {
-        e.preventDefault()
-    }
+  // Throws on failure so callers can show the error where it makes sense.
+  const confirmAndDelete = async (account) => {
+    const confirmed = window.confirm(`Delete "${account.account_name}"? This cannot be undone.`);
+    if (!confirmed) return;
+    await deleteAccount(account.account_id);
+    modal.close();
+    refresh();
+  };
 
-    if (loading) return <DashLayout><div className="p-6">Loading accounts…</div></DashLayout>
-    if (error) return <DashLayout><div className="p-6 text-red-600">{error}</div></DashLayout>
+  return (
+    <DashLayout>
+      <div className="p-6 space-y-6">
+        <PageHeader title="Your Accounts" subtitle="Overview of all your financial accounts">
+          <button onClick={() => modal.open()} className="bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700">
+            + Add Account
+          </button>
+        </PageHeader>
 
-    const netWorth = accounts.reduce((sum, acc) => {
-        return sum + Number(acc.balance)
-    }, 0)
+        <ErrorAlert message={error || rowDelete.error} />
 
-    return (
-        <DashLayout>
-            <div className="p-6">
-                <h1 className="text-2xl font-semibold">Your Accounts</h1>
-                <p className="text-sm text-gray-500">Overview of all your financial accounts</p>
-
-                <div className="bg-white rounded shadow p-4 my-5">
-                    <div className="text-sm text-gray-500">Net Worth</div>
-                    <div className="text-lg font-bold">${netWorth.toLocaleString()}</div>
-                </div>
-
-                <div className="flex flex-col xl:flex-row gap-6">
-                    {ACCOUNT_LIST.map((type) => {
-
-                        const group = accounts.filter((acc) => acc.account_type === type.value)
-
-                        return (
-                            <section key={type.value} className="flex-1 bg-white p-5 rounded shadow">
-                                <h2 className="text-lg font-bold mb-3">{type.label}</h2>
-
-                                {group.length === 0 ? (
-                                    <p className="text-sm text-gray-400">No {type.label} accounts yet.</p>
-                                ) : (
-                                    group.map((acc) => (
-                                        <div key={acc.account_id} className="flex justify-between py-2 border-b last:border-b-0">
-                                            <span>{acc.account_name}</span>
-                                            <span className="font-medium">
-                                                ${Number(acc.balance).toLocaleString()}
-                                            </span>
-                                        </div>
-                                    ))
-                                )}
-                            </section>
-                        )
-                    })}
-                </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-white p-4 rounded shadow">
+          <div>
+            <div className="text-sm text-gray-500">Net Worth</div>
+            <div className="text-lg font-bold">{loading ? "--" : formatCurrency(netWorth)}</div>
+          </div>
+          {groups.map(({ type, total }) => (
+            <div key={type.value}>
+              <div className="text-sm text-gray-500">Total {type.label}</div>
+              <div className="text-lg font-bold">{loading ? "--" : formatCurrency(total)}</div>
             </div>
-        </DashLayout>
-    )
-}
+          ))}
+        </div>
 
-export default AccountsPage
+        <div className="flex flex-col xl:flex-row gap-6">
+          {groups.map(({ type, items, total }) => (
+            <AccountGroupCard
+              key={type.value}
+              type={type}
+              accounts={items}
+              total={total}
+              loading={loading}
+              onEdit={modal.open}
+              onDelete={(account) => rowDelete.run(() => confirmAndDelete(account), "Failed to delete account")}
+            />
+          ))}
+        </div>
+
+        <Modal
+          isOpen={modal.isOpen}
+          onClose={modal.close}
+          title={modal.data ? "Edit Account" : "Add Account"}
+          width="max-w-lg"
+        >
+          <AccountsForm
+            account={modal.data}
+            onSubmit={handleSave}
+            onDelete={confirmAndDelete}
+            onCancel={modal.close}
+          />
+        </Modal>
+      </div>
+    </DashLayout>
+  );
+};
+
+export default AccountsPage;

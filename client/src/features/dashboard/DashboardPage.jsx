@@ -1,6 +1,6 @@
 import { useAuth } from '../auth/AuthContext'
 import { useFetch } from "../../shared/hooks/useFetch"
-import { getAccounts } from '../accounts/Accounts.api';
+import { getAccounts } from '../accounts/accounts.api';
 import DashLayout from '../../layouts/DashLayout';
 
 
